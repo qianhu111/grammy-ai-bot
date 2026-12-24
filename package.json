@@ -1,0 +1,16 @@
+{
+  "name": "grammy-ai-bot",
+  "version": "1.0.0",
+  "description": "Telegram AI assistant bot (grammY + magpie gateway): chat, photo recognition, image/video generation, web search, inline mode",
+  "type": "module",
+  "main": "bot.mjs",
+  "scripts": {
+    "start": "node bot.mjs"
+  },
+  "dependencies": {
+    "@grammyjs/commands": "^1.4.0",
+    "@grammyjs/conversations": "^2.1.1",
+    "@grammyjs/runner": "^2.0.3",
+    "grammy": "^1.48.0"
+  }
+}
