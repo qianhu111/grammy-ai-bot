@@ -24,41 +24,49 @@
 - **Node.js ≥ 18**
 - 一个 Telegram bot（@BotFather 创建）
 
-## 部署
+## 快速开始（一条命令）
 
-### 方式一：一键脚本（推荐）
+**curl**：
 
 ```bash
-git clone https://github.com/你的用户名/grammy-ai-bot.git
-cd grammy-ai-bot
-chmod +x install.sh
-./install.sh
-# 脚本会依次询问：Bot Token / 你的 TG 数字 ID / magpie 网关地址 / gateway key
+curl -fsSL https://raw.githubusercontent.com/qianhu111/grammy-ai-bot/master/install.sh | bash -s -- \
+  --token <BOTTOKEN> \
+  --owner <你的TG数字ID> \
+  --base https://你的magpie域名/v1 \
+  --key <gateway key>
 ```
 
-或免交互模式：
+**wget**（把第一行换成）：
 
 ```bash
-./install.sh --token <BOTTOKEN> --owner <你的TG数字ID> --base https://你的magpie域名/v1 --key <gateway key>
+wget -qO- https://raw.githubusercontent.com/qianhu111/grammy-ai-bot/master/install.sh | bash -s -- \
+  --token <BOTTOKEN> --owner <你的TG数字ID> --base https://你的magpie域名/v1 --key <gateway key>
 ```
 
-脚本自动完成：Node 环境检查 → 依赖安装 → `.env` 生成 → token 校验 → systemd 服务（开机自启）。
+不带任何参数则为**交互模式**（脚本从终端逐项询问，效果相同）。
 
-### 方式二：Docker
+脚本自动完成：下载项目到 `/opt/grammy-ai-bot` → Node 环境检查 → 依赖安装 → `.env` 生成 → token 校验 → systemd 服务（开机自启）→ 完成提示。
+
+## Docker 部署
 
 ```bash
-cp .env.example .env && vi .env   # 填 BOT_TOKEN / OWNER_ID / MAGPIE_BASE / MAGPIE_KEY
+git clone https://github.com/qianhu111/grammy-ai-bot.git && cd grammy-ai-bot
+cp .env.example .env && vi .env   # 四个必填项，每行上方有注释说明获取方式
 docker compose up -d --build
 docker compose logs -f
 ```
 
-### 方式三：手动
+## 手动部署
 
 ```bash
+git clone https://github.com/qianhu111/grammy-ai-bot.git && cd grammy-ai-bot
 npm install
-cp .env.example .env && vi .env   # 填 BOT_TOKEN / OWNER_ID / MAGPIE_BASE / MAGPIE_KEY / 模型名
+cp .env.example .env
+vi .env   # 每一行上方都有注释说明该值去哪里获取；把值填在等号（=）后面即可
 node bot.mjs
 ```
+
+四个必填项：`BOT_TOKEN`（@BotFather）、`OWNER_ID`（你的 TG 数字 ID）、`MAGPIE_BASE`（网关地址）、`MAGPIE_KEY`（gateway key）。
 
 ### BotFather 三步（手机可完成）
 
