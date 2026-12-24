@@ -5,8 +5,8 @@ import { CommandGroup } from "@grammyjs/commands";
 import { createConversation, conversations } from "@grammyjs/conversations";
 
 // grammY 以 CJS 形式安装，具名导入在 ESM 下不可靠，统一从默认导出解构
-// 注意：@grammyjs/auto-retry v2 与本版 grammY 的 transformer 签名不兼容（prev is not a function），不要接回
-const { Bot, InlineQueryResultBuilder, InlineKeyboard, session } = grammY;
+// 注意：@grammyjs/auto-retry v2.0.2 与本版 grammY 的 transformer 签名不兼容（prev is not a function），不要接回
+const { Bot, InlineQueryResultBuilder, InlineKeyboard, session, InputFile } = grammY;
 
 // ---- 配置（来自 .env）----
 let env = {};
@@ -23,8 +23,9 @@ try {
 const MAGPIE_BASE = (env.MAGPIE_BASE || "").replace(/\/+$/, "");
 const MAGPIE_KEY = env.MAGPIE_KEY || "";
 const MODEL_CHAT = env.MODEL_CHAT || "auto/glm-5-3-flash";
-const MODEL_IMAGE = env.MODEL_IMAGE || "muse-image";
-const MODEL_VIDEO = env.MODEL_VIDEO || "muse-video";
+// 生图/生视频模型：可选。配置了走 HTTP（显式模型）；不配置则走 MCP（magpie 设置里的默认生图/生视频模型）
+const MODEL_IMAGE = env.MODEL_IMAGE || "";
+const MODEL_VIDEO = env.MODEL_VIDEO || "";
 // 私人 bot：只放行 OWNER_ID 对应的 Telegram 账号（在 .env 填你自己的数字 ID）
 const OWNER_ID = Number(env.OWNER_ID || 0);
 // MCP hub 地址由 MAGPIE_BASE 推导（magpie 网关约定：/v1 → /mcp/magpie/hub）
@@ -62,46 +63,66 @@ async function magpieChat(text) {
   return (m?.content || m?.reasoning_content || "").trim() || "(空回复)";
 }
 
-async function magpieImage(prompt, size = "1024x1024") {
-  const r = await fetch(`${MAGPIE_BASE}/images/generations`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${MAGPIE_KEY}` },
-    body: JSON.stringify({ model: MODEL_IMAGE, prompt, size }),
-    signal: AbortSignal.timeout(320_000),
-  });
-  if (!r.ok) throw new Error(`magpie image HTTP ${r.status}: ${(await r.text()).slice(0, 120)}`);
-  const j = await r.json();
-  const url = j.data?.[0]?.url;
-  if (!url) throw new Error("上游未返回图片 URL");
-  return url;
+// ---- 生图（配置了 MODEL_IMAGE 走 HTTP；未配置走 MCP，用 magpie 设置里的默认生图模型）----
+async function genImage(prompt, size = "1024x1024") {
+  if (MODEL_IMAGE) {
+    const r = await fetch(`${MAGPIE_BASE}/images/generations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${MAGPIE_KEY}` },
+      body: JSON.stringify({ model: MODEL_IMAGE, prompt, size }),
+      signal: AbortSignal.timeout(320_000),
+    });
+    if (!r.ok) throw new Error(`magpie image HTTP ${r.status}: ${(await r.text()).slice(0, 120)}`);
+    const j = await r.json();
+    const url = j.data?.[0]?.url;
+    if (!url) throw new Error("上游未返回图片 URL");
+    return url;
+  }
+  // MCP：pending 机制由 mcpTool 统一处理；结果 _meta 里带成品 URL
+  const result = await mcpTool("magpie-image__generate_image", { prompt, size }, 330_000);
+  const files = result?._meta?.["usemagpie.ai/files"] || [];
+  if (files[0]?.url) return files[0].url;
+  const m = mcpText(result).match(/https?:\/\/\S+?\.(?:png|webp|jpe?g)/i);
+  if (m) return m[0];
+  throw new Error("MCP 生图未返回图片 URL");
 }
 
-async function magpieVideo(prompt, duration = 5) {
-  const auth = { Authorization: `Bearer ${MAGPIE_KEY}` };
-  const r0 = await fetch(`${MAGPIE_BASE}/videos`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...auth },
-    body: JSON.stringify({ model: MODEL_VIDEO, prompt, duration }),
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!r0.ok) throw new Error(`magpie video create HTTP ${r0.status}: ${(await r0.text()).slice(0, 120)}`);
-  const j0 = await r0.json();
-  const tid = j0.id || j0.task_id;
-  if (j0.url || j0.video?.url) return j0.url || j0.video.url;
-  if (!tid) throw new Error("未返回视频任务 id");
-  // 轮询任务状态（上游: processing → completed/failed）
-  const deadline = Date.now() + 330_000;
-  while (Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 5000));
-    const rr = await fetch(`${MAGPIE_BASE}/videos/${tid}`, { headers: auth, signal: AbortSignal.timeout(30_000) });
-    if (!rr.ok) continue;
-    const jj = await rr.json();
-    const vurl = jj.url || jj.video?.url || jj.result?.url;
-    const status = String(jj.status || "");
-    if (vurl && (status === "completed" || status === "succeeded" || status === "success" || status === "done")) return vurl;
-    if (status === "failed") throw new Error(jj.error || "视频生成失败");
+// ---- 生视频：配置了 MODEL_VIDEO 走 HTTP；未配置走 MCP ----
+// 返回 { url }（公网直链）或 { buffer }（需鉴权下载的内容，由调用方上传）
+async function genVideo(prompt, duration = 5) {
+  if (MODEL_VIDEO) {
+    const auth = { Authorization: `Bearer ${MAGPIE_KEY}` };
+    const r0 = await fetch(`${MAGPIE_BASE}/videos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...auth },
+      body: JSON.stringify({ model: MODEL_VIDEO, prompt, duration }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!r0.ok) throw new Error(`magpie video create HTTP ${r0.status}: ${(await r0.text()).slice(0, 120)}`);
+    const j0 = await r0.json();
+    const tid = j0.id || j0.task_id;
+    if (j0.url || j0.video?.url) return { url: j0.url || j0.video.url };
+    if (!tid) throw new Error("未返回视频任务 id");
+    const deadline = Date.now() + 330_000;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 5000));
+      const rr = await fetch(`${MAGPIE_BASE}/videos/${tid}`, { headers: auth, signal: AbortSignal.timeout(30_000) });
+      if (!rr.ok) continue;
+      const jj = await rr.json();
+      const vurl = jj.url || jj.video?.url || jj.result?.url;
+      const status = String(jj.status || "");
+      if (vurl && (status === "completed" || status === "succeeded" || status === "success" || status === "done")) return { url: vurl };
+      if (status === "failed") throw new Error(jj.error || "视频生成失败");
+    }
+    throw new Error("视频轮询超时（330s）");
   }
-  throw new Error("视频轮询超时（330s）");
+  // MCP：pending 机制由 mcpTool 统一处理；成品 URL 需带鉴权下载 → 返回 buffer，由调用方上传
+  const result = await mcpTool("magpie-image__generate_video", { prompt, duration }, 330_000);
+  const t = mcpText(result);
+  const m = t.match(/https?:\/\/[^\s")]+\.mp4/i) || t.match(/https?:\/\/[^\s")]+/i);
+  if (!m) throw new Error("MCP 生视频未返回 URL");
+  const bin = Buffer.from(await (await fetch(m[0], { headers: { Authorization: `Bearer ${MAGPIE_KEY}` } })).arrayBuffer());
+  return { buffer: bin };
 }
 
 // ---- 插件：conversations 基础（必须先于 session/createConversation 安装）----
@@ -188,7 +209,7 @@ commands.command("img", "生成图片（消耗上游额度）", async (ctx) => {
   try {
     const sess = await ctx.session;
     const size = ASPECTS[sess?.aspect] || "1024x1024";
-    const url = await magpieImage(prompt, size);
+    const url = await genImage(prompt, size);
     await ctx.replyWithPhoto(url, { caption: prompt.slice(0, 900) });
     await ctx.api.deleteMessage(ctx.chat.id, msg.message_id);
   } catch (e) {
@@ -202,8 +223,9 @@ commands.command("vid", "生成视频（消耗上游额度）", async (ctx) => {
   if (!prompt) return ctx.reply("用法：/vid 提示词");
   const msg = await ctx.reply("视频生成中…（最长约 5 分钟）");
   try {
-    const vurl = await magpieVideo(prompt);
-    await ctx.replyWithVideo(vurl, { caption: prompt.slice(0, 900) });
+    const out = await genVideo(prompt);
+    if (out.url) await ctx.replyWithVideo(out.url, { caption: prompt.slice(0, 900) });
+    else await ctx.replyWithVideo(new InputFile(out.buffer), { caption: prompt.slice(0, 900) });
     await ctx.api.deleteMessage(ctx.chat.id, msg.message_id);
   } catch (e) {
     console.error("[vid]", e);
@@ -254,6 +276,18 @@ commands.command("code", "在 magpie 机器上执行 JS", async (ctx) => {
   } catch (e) {
     console.error("[code]", e);
     await ctx.reply(`执行失败：${String(e).slice(0, 300)}`);
+  }
+});
+commands.command("browser", "操作 magpie 的浏览器", async (ctx) => {
+  if (!isOwner(ctx)) return ctx.reply(DENY);
+  const action = (ctx.match || "").trim();
+  if (!action) return ctx.reply("用法：/browser <action>，如 navigate https://example.com 或 tabs");
+  try {
+    const result = await mcpTool("magpie-browser__browser", { action });
+    await ctx.reply(mcpText(result).slice(0, 4000) || "（无输出）");
+  } catch (e) {
+    console.error("[browser]", e);
+    await ctx.reply(`失败：${String(e).slice(0, 300)}`);
   }
 });
 commands.command("mcp", "直调任意 MCP 工具", async (ctx) => {
@@ -312,7 +346,12 @@ async function mcpTool(name, args, timeoutMs = 330_000) {
   return result;
 }
 
-// ---- 照片 → 识图（不消耗 muse；走 magpie-vision 的识别模型）----
+function mcpText(result) {
+  const parts = (result?.content || []).filter(c => c.type === "text").map(c => c.text);
+  return parts.join("\n").trim() || JSON.stringify(result).slice(0, 500);
+}
+
+// ---- 照片 → 识图（走 magpie-vision 的识别模型，不消耗上游生成额度）----
 bot.on("message:photo", async (ctx) => {
   if (!isOwner(ctx)) return;
   await ctx.replyWithChatAction("typing");
@@ -327,6 +366,116 @@ bot.on("message:photo", async (ctx) => {
   } catch (e) {
     console.error("[photo]", e);
     await ctx.reply(`识图失败：${String(e).slice(0, 300)}`);
+  }
+});
+
+// ---- inline 模式：@<bot用户名> 提示词（任意聊天可用）----
+// 结果列表：💬 对话 / 🖼 生图三档（★=当前默认画幅）/ 🎬 生视频两档 / 🌐 联网问答（http 开头另加 📄 读网页）
+// 选了之后 chosen_inline_result 才真正调用上游；生成期间每 10 秒原地更新已运行秒数
+bot.on("inline_query", async (ctx) => {
+  if (!isOwner(ctx)) {
+    return ctx.answerInlineQuery(
+      [InlineQueryResultBuilder.article("private", "⛔ 私人 bot").text(DENY)],
+      { cache_time: 0 },
+    );
+  }
+  console.log("[inline_query]", JSON.stringify(ctx.inlineQuery.query));
+  const q = ctx.inlineQuery.query.trim();
+  if (!q) return ctx.answerInlineQuery([]);
+  const sess = await ctx.session;
+  const savedAspect = sess?.aspect || "1:1";
+  const star = (k) => (savedAspect === k ? " ★" : "");
+  const kb = () => new InlineKeyboard().text("⏳ 生成中", "ignore");
+  const results = [
+    InlineQueryResultBuilder.article("chat-" + Date.now(), "💬 AI 对话：" + q.slice(0, 40), { reply_markup: kb() }).text(q),
+    InlineQueryResultBuilder.article("img1-" + Date.now(), "🖼 生图 1:1" + star("1:1") + "：" + q.slice(0, 40), { reply_markup: kb() }).text(q),
+    InlineQueryResultBuilder.article("img16-" + Date.now(), "🖼 生图 16:9" + star("16:9") + "：" + q.slice(0, 40), { reply_markup: kb() }).text(q),
+    InlineQueryResultBuilder.article("img9-" + Date.now(), "🖼 生图 9:16" + star("9:16") + "：" + q.slice(0, 40), { reply_markup: kb() }).text(q),
+    InlineQueryResultBuilder.article("vid5-" + Date.now(), "🎬 生视频 5秒：" + q.slice(0, 40), { reply_markup: kb() }).text(q),
+    InlineQueryResultBuilder.article("vid10-" + Date.now(), "🎬 生视频 10秒：" + q.slice(0, 40), { reply_markup: kb() }).text(q),
+    InlineQueryResultBuilder.article("web-" + Date.now(), "🌐 联网问答：" + q.slice(0, 40), { reply_markup: kb() }).text(q),
+  ];
+  if (/^https?:\/\//i.test(q)) {
+    results.push(InlineQueryResultBuilder.article("url-" + Date.now(), "📄 读网页：" + q.slice(0, 40), { reply_markup: kb() }).text(q));
+  }
+  await ctx.answerInlineQuery(results, { cache_time: 0 });
+});
+
+bot.on("chosen_inline_result", async (ctx) => {
+  if (!isOwner(ctx)) return;
+  console.log("[chosen-raw]", JSON.stringify(ctx.update.chosen_inline_result ?? ctx.chosenInlineResult));
+  // 注意：字段名是 result_id（与 Bot API 一致），不是 id！
+  const id = ctx.chosenInlineResult.result_id || "";
+  const imid = ctx.chosenInlineResult.inline_message_id;
+  const q = (ctx.chosenInlineResult.query || "").trim();
+  if (!q || !imid) return;
+
+  // 分流
+  let branch = "other";
+  if (id.startsWith("chat-")) branch = "chat";
+  else if (id.startsWith("img1-")) branch = "img1";
+  else if (id.startsWith("img16-")) branch = "img16";
+  else if (id.startsWith("img9-")) branch = "img9";
+  else if (id.startsWith("vid5-")) branch = "vid5";
+  else if (id.startsWith("vid10-")) branch = "vid10";
+  else if (id.startsWith("web-")) branch = "web";
+  else if (id.startsWith("url-")) branch = "url";
+  console.log("[branch]", branch);
+
+  // 进度：每 10 秒原地更新已运行秒数
+  const t0 = Date.now();
+  let done = false;
+  const timer = setInterval(() => {
+    if (done) return;
+    const s = Math.round((Date.now() - t0) / 1000);
+    ctx.api.editMessageTextInline(imid, `⏳ 已运行 ${s} 秒…`).catch(() => {});
+  }, 10000);
+
+  try {
+    if (branch === "chat") {
+      const answer = await magpieChat(q);
+      done = true;
+      await ctx.api.editMessageTextInline(imid, answer.slice(0, 4000), { reply_markup: { inline_keyboard: [] } });
+    } else if (branch === "img1" || branch === "img16" || branch === "img9") {
+      const aspect = branch === "img1" ? "1:1" : branch === "img16" ? "16:9" : "9:16";
+      const url = await genImage(q, ASPECTS[aspect]);
+      done = true;
+      await ctx.api.editMessageMediaInline(imid, { type: "photo", media: url, caption: q.slice(0, 900) }, { reply_markup: { inline_keyboard: [] } });
+      // 画幅记忆：选过的画幅成为默认
+      const sess = await ctx.session;
+      sess.aspect = aspect;
+    } else if (branch === "vid5" || branch === "vid10") {
+      const out = await genVideo(q, branch === "vid10" ? 10 : 5);
+      done = true;
+      if (out.url) {
+        await ctx.api.editMessageMediaInline(imid, { type: "video", media: out.url, caption: q.slice(0, 900) }, { reply_markup: { inline_keyboard: [] } });
+      } else {
+        // MCP 路径：成品需鉴权下载 → 先发到所有者私聊拿 file_id，再编辑 inline 消息
+        const sent = await ctx.api.sendVideo(OWNER_ID, new InputFile(out.buffer), { caption: q.slice(0, 900) });
+        await ctx.api.editMessageMediaInline(imid, { type: "video", media: sent.video.file_id, caption: q.slice(0, 900) }, { reply_markup: { inline_keyboard: [] } });
+      }
+    } else if (branch === "web") {
+      const search = await mcpTool("magpie-web-search__web_search", { query: q, count: 5 }, 120_000);
+      const searchText = mcpText(search).slice(0, 3000);
+      const answer = await magpieChat(`请根据以下搜索结果回答问题，并注明引用了哪条来源。问题：${q}\n\n搜索结果：\n${searchText}`);
+      done = true;
+      await ctx.api.editMessageTextInline(imid, answer.slice(0, 4000), { reply_markup: { inline_keyboard: [] } });
+    } else if (branch === "url") {
+      const fetched = await mcpTool("magpie-web-search__web_fetch", { url: q, max_chars: 12000 }, 120_000);
+      const text = mcpText(fetched);
+      const summary = await magpieChat(`请用中文总结以下网页内容的要点：\n\n${text.slice(0, 12000)}`);
+      done = true;
+      await ctx.api.editMessageTextInline(imid, (summary + "\n\n— 原文节选 —\n" + text.slice(0, 1200)).slice(0, 4000), { reply_markup: { inline_keyboard: [] } });
+    } else {
+      done = true;
+      await ctx.api.editMessageTextInline(imid, "未知功能分支");
+    }
+  } catch (e) {
+    done = true;
+    console.error("[chosen]", e);
+    await ctx.api.editMessageTextInline(imid, `失败：${String(e).slice(0, 300)}`).catch(() => {});
+  } finally {
+    clearInterval(timer);
   }
 });
 
