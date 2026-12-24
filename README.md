@@ -26,12 +26,37 @@
 
 ## 部署
 
+### 方式一：一键脚本（推荐）
+
 ```bash
 git clone https://github.com/你的用户名/grammy-ai-bot.git
 cd grammy-ai-bot
+chmod +x install.sh
+./install.sh
+# 脚本会依次询问：Bot Token / 你的 TG 数字 ID / magpie 网关地址 / gateway key
+```
+
+或免交互模式：
+
+```bash
+./install.sh --token <BOTTOKEN> --owner <你的TG数字ID> --base https://你的magpie域名/v1 --key <gateway key>
+```
+
+脚本自动完成：Node 环境检查 → 依赖安装 → `.env` 生成 → token 校验 → systemd 服务（开机自启）。
+
+### 方式二：Docker
+
+```bash
+cp .env.example .env && vi .env   # 填 BOT_TOKEN / OWNER_ID / MAGPIE_BASE / MAGPIE_KEY
+docker compose up -d --build
+docker compose logs -f
+```
+
+### 方式三：手动
+
+```bash
 npm install
-cp .env.example .env
-# 编辑 .env：填 BOT_TOKEN / OWNER_ID / MAGPIE_BASE / MAGPIE_KEY / 模型名
+cp .env.example .env && vi .env   # 填 BOT_TOKEN / OWNER_ID / MAGPIE_BASE / MAGPIE_KEY / 模型名
 node bot.mjs
 ```
 

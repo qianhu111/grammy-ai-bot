@@ -1,0 +1,9 @@
+services:
+  bot:
+    build: .
+    container_name: grammy-ai-bot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      # 会话/画幅设置持久化
+      - ./sessions:/app/sessions
