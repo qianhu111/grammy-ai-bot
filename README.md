@@ -29,23 +29,23 @@
 **curl**：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/qianhu111/grammy-ai-bot/master/install.sh | bash -s -- \
-  --token <BOTTOKEN> \
-  --owner <你的TG数字ID> \
-  --base https://你的magpie域名/v1 \
-  --key <gateway key>
+curl -fsSL https://raw.githubusercontent.com/qianhu111/grammy-ai-bot/master/install.sh | bash
 ```
 
-**wget**（把第一行换成）：
+**wget**：
 
 ```bash
-wget -qO- https://raw.githubusercontent.com/qianhu111/grammy-ai-bot/master/install.sh | bash -s -- \
-  --token <BOTTOKEN> --owner <你的TG数字ID> --base https://你的magpie域名/v1 --key <gateway key>
+wget -qO- https://raw.githubusercontent.com/qianhu111/grammy-ai-bot/master/install.sh | bash
 ```
 
-不带任何参数则为**交互模式**（脚本从终端逐项询问，效果相同）。
+脚本会从终端**逐项询问**四项配置（Bot Token / 你的 TG 数字 ID / magpie 网关地址 / gateway key），填完自动完成部署。
 
-脚本自动完成：下载项目到 `/opt/grammy-ai-bot` → Node 环境检查 → 依赖安装 → `.env` 生成 → token 校验 → systemd 服务（开机自启）→ 完成提示。
+自动化场景（CI 等）可用参数模式免交互：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/qianhu111/grammy-ai-bot/master/install.sh | bash -s -- \
+  --token <BOTTOKEN> --owner <你的TG数字ID> --base https://你的magpie域名/v1 --key <gateway key>
+```
 
 ## Docker 部署
 
