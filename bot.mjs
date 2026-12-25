@@ -54,6 +54,13 @@ const isOwner = (ctx) => ctx.from?.id === OWNER_ID;
 const safeReply = (ctx, text, extra) =>
   ctx.reply(text, extra).catch(e => console.error("[reply fail]", e?.description || e?.message || e));
 
+// 错误信息脱敏：对外消息不暴露部署者的上游域名/URL
+function sanitizeUpstream(t) {
+  return String(t)
+    .replace(/https?:\/\/[^\s"'）)]+/gi, "[上游URL]")
+    .replace(/\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|ai|cc|cd|me|dev|app|xyz|top|cn|co)\b/gi, "[上游域名]");
+}
+
 // ---- magpie 网关 ----
 async function magpieChat(text) {
   const r = await fetch(`${MAGPIE_BASE}/chat/completions`, {
@@ -77,7 +84,7 @@ async function genImage(prompt, size = "1024x1024") {
       body: JSON.stringify({ model: MODEL_IMAGE, prompt, size }),
       signal: AbortSignal.timeout(320_000),
     });
-    if (!r.ok) throw new Error(`magpie image HTTP ${r.status}: ${(await r.text()).slice(0, 120)}`);
+    if (!r.ok) throw new Error(`magpie image HTTP ${r.status}: ${sanitizeUpstream((await r.text()).slice(0, 120))}`);
     const j = await r.json();
     const url = j.data?.[0]?.url;
     if (!url) throw new Error("上游未返回图片 URL");
@@ -89,7 +96,7 @@ async function genImage(prompt, size = "1024x1024") {
   if (files[0]?.url) return files[0].url;
   const m = mcpText(result).match(/https?:\/\/\S+?\.(?:png|webp|jpe?g)/i);
   if (m) return m[0];
-  throw new Error("MCP 生图未返回图片 URL，上游实际返回：" + mcpText(result).slice(0, 200));
+  throw new Error("MCP 生图未返回图片 URL，上游实际返回：" + sanitizeUpstream(mcpText(result).slice(0, 200)));
 }
 
 // ---- 生视频：配置了 MODEL_VIDEO 走 HTTP；未配置走 MCP ----
@@ -103,7 +110,7 @@ async function genVideo(prompt, duration = 5) {
       body: JSON.stringify({ model: MODEL_VIDEO, prompt, duration }),
       signal: AbortSignal.timeout(60_000),
     });
-    if (!r0.ok) throw new Error(`magpie video create HTTP ${r0.status}: ${(await r0.text()).slice(0, 120)}`);
+    if (!r0.ok) throw new Error(`magpie video create HTTP ${r0.status}: ${sanitizeUpstream((await r0.text()).slice(0, 120))}`);
     const j0 = await r0.json();
     const tid = j0.id || j0.task_id;
     if (j0.url || j0.video?.url) return { url: j0.url || j0.video.url };
@@ -125,7 +132,7 @@ async function genVideo(prompt, duration = 5) {
   const result = await mcpTool("magpie-image__generate_video", { prompt, duration }, 330_000);
   const t = mcpText(result);
   const m = t.match(/https?:\/\/[^\s")]+\.mp4/i) || t.match(/https?:\/\/[^\s")]+/i);
-  if (!m) throw new Error("MCP 生视频未返回 URL，上游实际返回：" + t.slice(0, 200));
+  if (!m) throw new Error("MCP 生视频未返回 URL，上游实际返回：" + sanitizeUpstream(t.slice(0, 200)));
   const bin = Buffer.from(await (await fetch(m[0], { headers: { Authorization: `Bearer ${MAGPIE_KEY}` } })).arrayBuffer());
   return { buffer: bin };
 }
@@ -338,7 +345,7 @@ async function mcpTool(name, args, timeoutMs = 330_000) {
     mcpSid = null; // 会话失效（magpie 重启等）→ 重连重试一次
     p = await mcpRpc("tools/call", { name, arguments: args ?? {} }, 90_000);
   }
-  if (p.error) throw new Error(`MCP ${name}: ${JSON.stringify(p.error).slice(0, 200)}`);
+  if (p.error) throw new Error(`MCP ${name}: ${sanitizeUpstream(JSON.stringify(p.error).slice(0, 200))}`);
   let result = p.result;
   // magpie 的 20 秒 pending 机制：未完成时返回 pending id，用 generation_result 轮询
   const deadline = Date.now() + timeoutMs;
@@ -347,7 +354,7 @@ async function mcpTool(name, args, timeoutMs = 330_000) {
     if (!pend) break;
     await new Promise(r => setTimeout(r, 5000));
     const pr = await mcpRpc("tools/call", { name: "magpie-image__generation_result", arguments: { id: pend } }, 90_000);
-    if (pr.error) throw new Error(`MCP generation_result: ${JSON.stringify(pr.error).slice(0, 200)}`);
+    if (pr.error) throw new Error(`MCP generation_result: ${sanitizeUpstream(JSON.stringify(pr.error).slice(0, 200))}`);
     result = pr.result;
   }
   return result;
