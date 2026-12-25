@@ -96,15 +96,17 @@ else
     ask "你的 Telegram 数字 ID（给 @userinfobot 发消息查看）" OWNER_ID
     ask "magpie 网关地址（OpenAI 兼容入口，以 /v1 结尾）" MAGPIE_BASE
     ask "magpie gateway key" MAGPIE_KEY
+    ask "对话模型/路由组名（必填，如你的 Routing group 或模型名）" MODEL_CHAT
   fi
   {
     echo "BOT_TOKEN=$BOT_TOKEN"
     echo "OWNER_ID=$OWNER_ID"
     echo "MAGPIE_BASE=$MAGPIE_BASE"
     echo "MAGPIE_KEY=$MAGPIE_KEY"
-    echo "MODEL_CHAT=auto/glm-5-3-flash"
-    echo "MODEL_IMAGE=muse-image"
-    echo "MODEL_VIDEO=muse-video"
+    echo "MODEL_CHAT=$MODEL_CHAT"
+    # 以下可选：配置了走 HTTP；不配置走 MCP（magpie 默认生图/生视频模型）
+    # MODEL_IMAGE=
+    # MODEL_VIDEO=
   } > .env
   chmod 600 .env
 fi

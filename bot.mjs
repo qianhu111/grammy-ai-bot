@@ -22,7 +22,7 @@ try {
 }
 const MAGPIE_BASE = (env.MAGPIE_BASE || "").replace(/\/+$/, "");
 const MAGPIE_KEY = env.MAGPIE_KEY || "";
-const MODEL_CHAT = env.MODEL_CHAT || "auto/glm-5-3-flash";
+const MODEL_CHAT = env.MODEL_CHAT || "";
 // 生图/生视频模型：可选。配置了走 HTTP（显式模型）；不配置则走 MCP（magpie 设置里的默认生图/生视频模型）
 const MODEL_IMAGE = env.MODEL_IMAGE || "";
 const MODEL_VIDEO = env.MODEL_VIDEO || "";
@@ -38,6 +38,7 @@ if (!env.BOT_TOKEN) missing.push("BOT_TOKEN（@BotFather 创建 bot 后获取）
 if (!OWNER_ID) missing.push("OWNER_ID（你自己的 Telegram 数字 ID，防陌生人滥用）");
 if (!MAGPIE_BASE) missing.push("MAGPIE_BASE（你的 magpie 网关地址）");
 if (!MAGPIE_KEY) missing.push("MAGPIE_KEY（magpie gateway key）");
+if (!MODEL_CHAT) missing.push("MODEL_CHAT（对话模型/路由组名，必填——对话没有 MCP 通道，只能 HTTP 显式指定）");
 if (missing.length) {
   console.error("缺少必填配置：\n  - " + missing.join("\n  - ") + "\n请编辑 .env 后重启");
   process.exit(1);
