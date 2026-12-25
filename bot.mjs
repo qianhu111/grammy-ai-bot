@@ -179,6 +179,8 @@ commands.command("start", "使用说明", async (ctx) => {
 <b>💬 对话</b>
 • 直接发文字 — 与 AI 对话
 • 发送照片 — 识图（配文可附问题，如「这张图是什么风格」）
+• <b>回复引用</b>：回复一张图片并输入问题 → 识图；回复一条文字并输入问题 → 结合那条消息回答
+  <i>（注意：inline 模式受 Telegram API 限制，无法感知你正在回复哪条消息，引用功能请在和 bot 的对话里用）</i>
 
 <b>🎨 创作（消耗上游模型额度）</b>
 • <code>/img 提示词</code> — 生图（画幅由 <code>/cfg</code> 设置）
@@ -371,18 +373,24 @@ async function webAnswer(q) {
   );
 }
 
+// ---- 识图：按 file_id 下载并交给 magpie-vision（发图带配文 & 回复图片提问 共用）----
+async function analyzePhotoFileId(ctx, fileId, question) {
+  const file = await ctx.api.getFile(fileId);
+  const bin = await (await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${file.file_path}`)).arrayBuffer();
+  const dataUrl = "data:image/jpeg;base64," + Buffer.from(bin).toString("base64");
+  const result = await mcpTool("magpie-vision__analyze_image", { image: dataUrl, prompt: question }, 180_000);
+  return mcpText(result);
+}
+
 // ---- 照片 → 识图（走 magpie-vision 的识别模型，不消耗上游生成额度）----
 bot.on("message:photo", async (ctx) => {
   if (!isOwner(ctx)) return;
   await ctx.replyWithChatAction("typing");
   try {
     const photo = ctx.message.photo.slice(-1)[0];
-    const file = await ctx.api.getFile(photo.file_id);
-    const bin = await (await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${file.file_path}`)).arrayBuffer();
-    const dataUrl = "data:image/jpeg;base64," + Buffer.from(bin).toString("base64");
     const question = ctx.message.caption?.trim() || "详细描述这张图片的内容。";
-    const result = await mcpTool("magpie-vision__analyze_image", { image: dataUrl, prompt: question }, 180_000);
-    await ctx.reply(mcpText(result).slice(0, 4000) || "（识图无结果）");
+    const text = await analyzePhotoFileId(ctx, photo.file_id, question);
+    await ctx.reply(text.slice(0, 4000) || "（识图无结果）");
   } catch (e) {
     console.error("[photo]", e);
     await ctx.reply(`识图失败：${String(e).slice(0, 300)}`);
@@ -505,12 +513,26 @@ bot.on("callback_query:data", async (ctx) => {
 });
 
 // ---- 普通文本 → 对话（放最后，命令已被上面的 handler 处理）----
+// 支持回复引用：回复图片+提问 → 识图；回复文字+提问 → 引用内容作为上下文
 bot.on("message:text", async (ctx) => {
   if (!isOwner(ctx)) return;
   if (ctx.message.text.startsWith("/")) return;
   await ctx.replyWithChatAction("typing");
   try {
-    const answer = await magpieChat(ctx.message.text);
+    const r = ctx.message.reply_to_message;
+    const q = ctx.message.text.trim();
+    if (r?.photo) {
+      const photo = r.photo.slice(-1)[0];
+      const text = await analyzePhotoFileId(ctx, photo.file_id, q || "详细描述这张图片的内容。");
+      return void ctx.reply(text.slice(0, 4000) || "（识图无结果）");
+    }
+    if (r?.text) {
+      const answer = await magpieChat(
+        `我引用了一条消息，请结合它回答我的问题。\n\n【引用的消息】\n${r.text.slice(0, 6000)}\n\n【我的问题】\n${q}`,
+      );
+      return void ctx.reply(answer.slice(0, 4000));
+    }
+    const answer = await magpieChat(q);
     await ctx.reply(answer.slice(0, 4000));
   } catch (e) {
     await ctx.reply(`出错了：${String(e).slice(0, 300)}`);
