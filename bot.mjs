@@ -479,6 +479,13 @@ bot.on("chosen_inline_result", async (ctx) => {
   }
 });
 
+// ---- 占位按钮回调：inline 结果里的「⏳ 生成中」只是状态展示，点一下立即应答，避免转圈到超时 ----
+bot.on("callback_query:data", async (ctx) => {
+  await ctx.answerCallbackQuery({
+    text: ctx.callbackQuery.data === "ignore" ? "这是状态展示，不能点哦" : "已收到",
+  });
+});
+
 // ---- 普通文本 → 对话（放最后，命令已被上面的 handler 处理）----
 bot.on("message:text", async (ctx) => {
   if (!isOwner(ctx)) return;
