@@ -244,8 +244,8 @@ commands.command("web", "联网搜索（不消耗上游额度）", async (ctx) =
   if (!q) return ctx.reply("用法：/web 问题");
   await ctx.replyWithChatAction("typing");
   try {
-    const result = await mcpTool("magpie-web-search__web_search", { query: q, count: 5 });
-    await ctx.reply(mcpText(result).slice(0, 4000) || "（无结果）");
+    const answer = await webAnswer(q);
+    await ctx.reply(answer.slice(0, 4000));
   } catch (e) {
     console.error("[web]", e);
     await ctx.reply(`搜索失败：${String(e).slice(0, 300)}`);
@@ -352,6 +352,25 @@ function mcpText(result) {
   return parts.join("\n").trim() || JSON.stringify(result).slice(0, 500);
 }
 
+// ---- 北京时间串（注入搜索类提示词：网页快照有缓存滞后，模型的「今天」必须以这里为准）----
+function cnNow() {
+  const s = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric", month: "long", day: "numeric", weekday: "long", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
+  return s + "（北京时间）";
+}
+
+// ---- 联网问答：搜索 + 带当前时间的总结（/web 命令与 inline 🌐 共用）----
+async function webAnswer(q) {
+  const search = await mcpTool("magpie-web-search__web_search", { query: q, count: 5 }, 120_000);
+  const searchText = mcpText(search).slice(0, 3000);
+  return magpieChat(
+    `当前时间：${cnNow()}。\n` +
+    `请根据以下搜索结果回答问题，并注明引用了哪条来源。` +
+    `注意：搜索结果是网页快照，日期类信息可能滞后一两天；` +
+    `涉及「今天/现在/最新」的天气、日期、新闻、比分时，以上面的当前时间为准挑选与今天一致或最新的信息，不要照抄快照里的旧日期。` +
+    `\n\n问题：${q}\n\n搜索结果：\n${searchText}`,
+  );
+}
+
 // ---- 照片 → 识图（走 magpie-vision 的识别模型，不消耗上游生成额度）----
 bot.on("message:photo", async (ctx) => {
   if (!isOwner(ctx)) return;
@@ -456,9 +475,7 @@ bot.on("chosen_inline_result", async (ctx) => {
         await ctx.api.editMessageMediaInline(imid, { type: "video", media: sent.video.file_id, caption: q.slice(0, 900) }, { reply_markup: { inline_keyboard: [] } });
       }
     } else if (branch === "web") {
-      const search = await mcpTool("magpie-web-search__web_search", { query: q, count: 5 }, 120_000);
-      const searchText = mcpText(search).slice(0, 3000);
-      const answer = await magpieChat(`请根据以下搜索结果回答问题，并注明引用了哪条来源。问题：${q}\n\n搜索结果：\n${searchText}`);
+      const answer = await webAnswer(q);
       done = true;
       await ctx.api.editMessageTextInline(imid, answer.slice(0, 4000), { reply_markup: { inline_keyboard: [] } });
     } else if (branch === "url") {
