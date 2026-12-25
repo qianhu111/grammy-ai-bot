@@ -85,7 +85,7 @@ async function genImage(prompt, size = "1024x1024") {
   if (files[0]?.url) return files[0].url;
   const m = mcpText(result).match(/https?:\/\/\S+?\.(?:png|webp|jpe?g)/i);
   if (m) return m[0];
-  throw new Error("MCP 生图未返回图片 URL");
+  throw new Error("MCP 生图未返回图片 URL，上游实际返回：" + mcpText(result).slice(0, 200));
 }
 
 // ---- 生视频：配置了 MODEL_VIDEO 走 HTTP；未配置走 MCP ----
@@ -121,7 +121,7 @@ async function genVideo(prompt, duration = 5) {
   const result = await mcpTool("magpie-image__generate_video", { prompt, duration }, 330_000);
   const t = mcpText(result);
   const m = t.match(/https?:\/\/[^\s")]+\.mp4/i) || t.match(/https?:\/\/[^\s")]+/i);
-  if (!m) throw new Error("MCP 生视频未返回 URL");
+  if (!m) throw new Error("MCP 生视频未返回 URL，上游实际返回：" + t.slice(0, 200));
   const bin = Buffer.from(await (await fetch(m[0], { headers: { Authorization: `Bearer ${MAGPIE_KEY}` } })).arrayBuffer());
   return { buffer: bin };
 }
