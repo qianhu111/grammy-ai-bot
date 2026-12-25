@@ -50,6 +50,10 @@ const bot = new Bot(env.BOT_TOKEN);
 const DENY = "⛔ 私人助手，不对公众开放。";
 const isOwner = (ctx) => ctx.from?.id === OWNER_ID;
 
+// 兜底回复：发送失败（如 bot 被踢出群 403）只记日志，绝不二次抛错
+const safeReply = (ctx, text, extra) =>
+  ctx.reply(text, extra).catch(e => console.error("[reply fail]", e?.description || e?.message || e));
+
 // ---- magpie 网关 ----
 async function magpieChat(text) {
   const r = await fetch(`${MAGPIE_BASE}/chat/completions`, {
@@ -250,7 +254,7 @@ commands.command("web", "联网搜索（不消耗上游额度）", async (ctx) =
     await ctx.reply(answer.slice(0, 4000));
   } catch (e) {
     console.error("[web]", e);
-    await ctx.reply(`搜索失败：${String(e).slice(0, 300)}`);
+    safeReply(ctx, `搜索失败：${String(e).slice(0, 300)}`);
   }
 });
 commands.command("url", "读取网页内容", async (ctx) => {
@@ -266,7 +270,7 @@ commands.command("url", "读取网页内容", async (ctx) => {
     await ctx.reply((summary + "\n\n— 原文节选 —\n" + text.slice(0, 1200)).slice(0, 4000));
   } catch (e) {
     console.error("[url]", e);
-    await ctx.reply(`读取失败：${String(e).slice(0, 300)}`);
+    safeReply(ctx, `读取失败：${String(e).slice(0, 300)}`);
   }
 });
 commands.command("code", "在 magpie 机器上执行 JS", async (ctx) => {
@@ -278,7 +282,7 @@ commands.command("code", "在 magpie 机器上执行 JS", async (ctx) => {
     await ctx.reply(mcpText(result).slice(0, 4000) || "（无输出）");
   } catch (e) {
     console.error("[code]", e);
-    await ctx.reply(`执行失败：${String(e).slice(0, 300)}`);
+    safeReply(ctx, `执行失败：${String(e).slice(0, 300)}`);
   }
 });
 commands.command("browser", "操作 magpie 的浏览器", async (ctx) => {
@@ -290,7 +294,7 @@ commands.command("browser", "操作 magpie 的浏览器", async (ctx) => {
     await ctx.reply(mcpText(result).slice(0, 4000) || "（无输出）");
   } catch (e) {
     console.error("[browser]", e);
-    await ctx.reply(`失败：${String(e).slice(0, 300)}`);
+    safeReply(ctx, `失败：${String(e).slice(0, 300)}`);
   }
 });
 commands.command("mcp", "直调任意 MCP 工具", async (ctx) => {
@@ -305,7 +309,7 @@ commands.command("mcp", "直调任意 MCP 工具", async (ctx) => {
     const result = await mcpTool(tool, args);
     await ctx.reply(mcpText(result).slice(0, 4000) || "（无输出）");
   } catch (e) {
-    await ctx.reply(`调用失败：${String(e).slice(0, 300)}`);
+    safeReply(ctx, `调用失败：${String(e).slice(0, 300)}`);
   }
 });
 bot.use(commands.middleware());
@@ -393,7 +397,7 @@ bot.on("message:photo", async (ctx) => {
     await ctx.reply(text.slice(0, 4000) || "（识图无结果）");
   } catch (e) {
     console.error("[photo]", e);
-    await ctx.reply(`识图失败：${String(e).slice(0, 300)}`);
+    safeReply(ctx, `识图失败：${String(e).slice(0, 300)}`);
   }
 });
 
@@ -538,11 +542,16 @@ bot.on("message:text", async (ctx) => {
     const answer = await magpieChat(q);
     await ctx.reply(answer.slice(0, 4000));
   } catch (e) {
-    await ctx.reply(`出错了：${String(e).slice(0, 300)}`);
+    safeReply(ctx, `出错了：${String(e).slice(0, 300)}`);
   }
 });
 
 bot.catch((err) => console.error("[bot error]", err.error ?? err));
+
+// ---- 进程级保险丝：handler 之外逃逸的异常只记日志，绝不退出进程 ----
+// 否则群被踢 403 之类会让进程崩溃 → 更新不确认 → Telegram 重投 → 无限崩溃循环
+process.on("unhandledRejection", (e) => console.error("[unhandledRejection]", e));
+process.on("uncaughtException", (e) => console.error("[uncaughtException]", e));
 
 // ---- Runner：并发处理 updates，长生成不阻塞其他消息 ----
 const runner = run(bot);
