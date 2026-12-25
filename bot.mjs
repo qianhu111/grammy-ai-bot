@@ -531,13 +531,13 @@ bot.on("message:text", async (ctx) => {
     if (r?.photo) {
       const photo = r.photo.slice(-1)[0];
       const text = await analyzePhotoFileId(ctx, photo.file_id, q || "详细描述这张图片的内容。");
-      return void ctx.reply(text.slice(0, 4000) || "（识图无结果）");
+      await ctx.reply(text.slice(0, 4000) || "（识图无结果）"); return;
     }
     if (r?.text) {
       const answer = await magpieChat(
         `我引用了一条消息，请结合它回答我的问题。\n\n【引用的消息】\n${r.text.slice(0, 6000)}\n\n【我的问题】\n${q}`,
       );
-      return void ctx.reply(answer.slice(0, 4000));
+      await ctx.reply(answer.slice(0, 4000)); return;
     }
     const answer = await magpieChat(q);
     await ctx.reply(answer.slice(0, 4000));
