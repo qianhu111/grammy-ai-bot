@@ -517,6 +517,9 @@ bot.on("callback_query:data", async (ctx) => {
 bot.on("message:text", async (ctx) => {
   if (!isOwner(ctx)) return;
   if (ctx.message.text.startsWith("/")) return;
+  // inline 结果落地的消息（via_bot 是本 bot）已由 chosen_inline_result 原地编辑出答案，
+  // 这里再答一遍群里就会出现两条回复 → 跳过
+  if (ctx.message.via_bot) return;
   await ctx.replyWithChatAction("typing");
   try {
     const r = ctx.message.reply_to_message;
